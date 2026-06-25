@@ -47,6 +47,7 @@ import nextflow.processor.TaskRun
 import nextflow.processor.TaskStatus
 import nextflow.trace.TraceRecord
 import nextflow.util.CacheHelper
+import nextflow.util.Escape
 import nextflow.util.MemoryUnit
 import nextflow.util.TestOnly
 import software.amazon.awssdk.services.batch.BatchClient
@@ -418,6 +419,13 @@ class AwsBatchTaskHandler extends TaskHandler implements BatchHandler<String,Job
     }
 
     protected BashWrapperBuilder createTaskWrapper() {
+        if( executor.isSharedWorkDir() ) {
+            // shared filesystem: build a plain launcher (no S3 staging) that runs the task in
+            // the work dir, mirroring how grid executors handle a shared work directory
+            final builder = new BashWrapperBuilder(task.toTaskBean())
+            builder.headerScript = "NXF_CHDIR=${Escape.path(task.workDir)}\n"
+            return builder
+        }
         return fusionEnabled()
                 ? fusionLauncher()
                 : new AwsBatchScriptLauncher(task.toTaskBean(), getAwsOptions())

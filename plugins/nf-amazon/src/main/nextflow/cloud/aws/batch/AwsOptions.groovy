@@ -168,4 +168,8 @@ class AwsOptions implements CloudTransferOptions {
         return awsConfig.batchConfig.forceGlacierTransfer
     }
 
+    boolean getSharedWorkDir() {
+        return awsConfig.batchConfig.sharedWorkDir
+    }
+
 }

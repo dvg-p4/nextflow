@@ -114,7 +114,37 @@ class AwsBatchExecutor extends Executor implements ExtensionPoint, TaskArrayExec
         session.bucketDir ?: session.workDir
     }
 
+    /**
+     * @return {@code true} when the executor is configured to use a shared (POSIX) filesystem
+     * as the work directory instead of an S3 bucket. Reads the {@code aws.batch.sharedWorkDir}
+     * setting directly from the session config because this is needed during {@link #register()},
+     * before the {@link AwsOptions} object is created in {@link #createAwsClient()}.
+     */
+    protected boolean isSharedWorkDir() {
+        // use the getter (not the field) so it can be stubbed in tests; before createAwsClient()
+        // runs during register() the options are not yet available, so fall back to the raw config
+        final opts = getAwsOptions()
+        opts != null
+                ? opts.getSharedWorkDir()
+                : session.config.navigate('aws.batch.sharedWorkDir', false) as boolean
+    }
+
     protected void validateWorkDir() {
+        /*
+         * when using a shared filesystem the work dir must be a POSIX path mounted on both
+         * the head node and the Batch compute nodes -- not an S3 bucket
+         */
+        if( isSharedWorkDir() ) {
+            if( isFusionEnabled() ) {
+                session.abort()
+                throw new AbortOperationException("The `aws.batch.sharedWorkDir` option cannot be used together with Fusion -- enable only one")
+            }
+            if( !isWorkDirDefaultFS() ) {
+                session.abort()
+                throw new AbortOperationException("When `aws.batch.sharedWorkDir` is enabled the working directory must be a shared filesystem path, not an S3 bucket -- offending value: ${FilesEx.toUriString(workDir)}")
+            }
+            return
+        }
         /*
          * make sure the work dir is a S3 bucket
          */
@@ -132,6 +162,12 @@ class AwsBatchExecutor extends Executor implements ExtensionPoint, TaskArrayExec
     }
 
     protected void uploadBinDir() {
+        /*
+         * when using a shared filesystem the project `bin` dir is added to the task PATH at its
+         * original (shared) location by TaskProcessor.getProcessEnvironment() -- no S3 upload needed
+         */
+        if( isSharedWorkDir() )
+            return
         /*
          * upload local binaries
          */
@@ -350,12 +386,19 @@ class AwsBatchExecutor extends Executor implements ExtensionPoint, TaskArrayExec
             return Escape.cli(getLaunchCommand(taskDir) as String[])
     }
 
-    List<String> getLaunchCommand(String s3WorkDir) {
+    List<String> getLaunchCommand(String taskWorkDir) {
+        // when using a shared filesystem the work dir is a POSIX path visible to the compute node:
+        // run the task launcher in place and capture the combined log next to it (also echoed to
+        // the container stdout so it remains visible in CloudWatch)
+        if( isSharedWorkDir() ) {
+            final cmd = "bash ${taskWorkDir}/${TaskRun.CMD_RUN} 2>&1 | tee ${taskWorkDir}/${TaskRun.CMD_LOG}"
+            return ['bash','-o','pipefail','-c', cmd.toString()]
+        }
         // the cmd list to launch it
         final opts = getAwsOptions()
         final cmd = opts.s5cmdPath
-            ? s5Cmd(s3WorkDir, opts)
-            : s3Cmd(s3WorkDir, opts)
+            ? s5Cmd(taskWorkDir, opts)
+            : s3Cmd(taskWorkDir, opts)
         return ['bash','-o','pipefail','-c', cmd.toString()]
     }
 

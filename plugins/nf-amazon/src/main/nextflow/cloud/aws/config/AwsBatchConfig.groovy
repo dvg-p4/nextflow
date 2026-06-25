@@ -130,6 +130,12 @@ class AwsBatchConfig implements CloudTransferOptions, ConfigScope {
     """)
     final List<String> volumes
 
+    @ConfigOption
+    @Description("""
+        When `true`, use a shared (POSIX) filesystem as the work directory instead of an S3 bucket. The work directory must be mounted at the same path on both the Nextflow head node and the Batch compute nodes (e.g. FSx for Lustre, EFS). Task files are read and written in place, with no S3 staging (default: `false`).
+    """)
+    final boolean sharedWorkDir
+
     /**
      * The path for the `s5cmd` tool as an alternative to `aws s3` CLI to upload/download files
      */
@@ -157,6 +163,7 @@ class AwsBatchConfig implements CloudTransferOptions, ConfigScope {
         executionRole = opts.executionRole
         terminateUnschedulableJobs = opts.terminateUnschedulableJobs as boolean
         forceGlacierTransfer = opts.forceGlacierTransfer as boolean
+        sharedWorkDir = opts.sharedWorkDir as boolean
         if( retryMode == 'built-in' )
             retryMode = null // this force falling back on NF built-in retry mode instead of delegating to AWS CLI tool
         if( retryMode && retryMode !in AwsOptions.VALID_RETRY_MODES )
